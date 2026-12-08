@@ -4,6 +4,11 @@
 
 - 
 
+## 1.6.0
+
+- Feature: Konfigurationsoption für die Objektklasse von LDAP-Gruppen zur besseren Unterstützung von OpenLDAP
+- Fix: keine doppelte Anzeige von Mitarbeitern, die sowohl der Zugangs- als auch der Admin-LDAP-Gruppe angehören
+
 ## 1.5.0
 
 - Feature: SSH-Schlüssel-Authentifizierung für SFTP ([#3](https://github.com/Landesarchiv-Thueringen/x-man/pull/3), danke [@weihmann](https://github.com/weihmann))

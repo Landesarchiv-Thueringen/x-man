@@ -4,9 +4,9 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"log"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
@@ -56,16 +56,20 @@ type authorizationResult struct {
 	UserEntry *userEntry
 }
 
-var LDAP_BASE_DN string
-var LDAP_ACCESS_GROUP_CN string
-var LDAP_ADMIN_GROUP_CN string
-var LDAP_ACCESS_GROUP_DN string
-var LDAP_ADMIN_GROUP_DN string
+var (
+	LDAP_BASE_DN            string
+	LDAP_GROUP_OBJECT_CLASS string
+	LDAP_ACCESS_GROUP_CN    string
+	LDAP_ADMIN_GROUP_CN     string
+	LDAP_ACCESS_GROUP_DN    string
+	LDAP_ADMIN_GROUP_DN     string
+)
 
 func TestConnection() {
 	l := connectReadonly()
 	defer l.Close()
 	LDAP_BASE_DN = os.Getenv("LDAP_BASE_DN")
+	LDAP_GROUP_OBJECT_CLASS = os.Getenv("LDAP_GROUP_OBJECT_CLASS")
 	LDAP_ACCESS_GROUP_CN = os.Getenv("LDAP_ACCESS_GROUP")
 	LDAP_ADMIN_GROUP_CN = os.Getenv("LDAP_ADMIN_GROUP")
 	LDAP_ACCESS_GROUP_DN = getGroupDN(l, LDAP_ACCESS_GROUP_CN)
@@ -154,9 +158,16 @@ func ListUsers() []userEntry {
 		panic(err)
 	}
 	var filteredAccessUser []*ldap.Entry
-	for _, userDN := range accessUser {
-		if !slices.Contains(adminUser, userDN) {
-			filteredAccessUser = append(filteredAccessUser, userDN)
+	for _, user := range accessUser {
+		found := false
+		for _, admin := range adminUser {
+			if user.DN == admin.DN {
+				found = true
+				break
+			}
+		}
+		if !found {
+			filteredAccessUser = append(filteredAccessUser, user)
 		}
 	}
 	userEntries := make([]userEntry, 0)
@@ -185,18 +196,23 @@ func ListUsers() []userEntry {
 	return userEntries
 }
 
-func getGroupMembersRecursive(l *ldap.Conn, groupDN string, visited map[string]bool) ([]*ldap.Entry, error) {
+func getGroupMembersRecursive(
+	l *ldap.Conn,
+	groupDN string,
+	visited map[string]bool,
+) ([]*ldap.Entry, error) {
 	// prevent infinite loops
 	if visited[groupDN] {
 		return nil, nil
 	}
 	visited[groupDN] = true
+	filter := fmt.Sprintf("(objectClass=%s)", ldap.EscapeFilter(LDAP_GROUP_OBJECT_CLASS))
 	searchRequest := ldap.NewSearchRequest(
 		groupDN,
 		ldap.ScopeBaseObject,
 		ldap.NeverDerefAliases,
 		0, 0, false,
-		"(objectClass=group)",
+		filter,
 		[]string{"member"},
 		nil,
 	)
@@ -243,7 +259,7 @@ func getEntryByDN(l *ldap.Conn, dn string) (*ldap.Entry, error) {
 
 func isGroup(entry *ldap.Entry) bool {
 	for _, oc := range entry.GetAttributeValues("objectClass") {
-		if strings.ToLower(oc) == "group" {
+		if strings.EqualFold(oc, LDAP_GROUP_OBJECT_CLASS) {
 			return true
 		}
 	}
@@ -269,7 +285,8 @@ func connectReadonly() *ldap.Conn {
 		serverName := strings.TrimPrefix(url, "ldap://")
 		reg := regexp.MustCompile(`:[0-9]+$`)
 		serverName = reg.ReplaceAllString(serverName, "")
-		if err = l.StartTLS(&tls.Config{InsecureSkipVerify: skipTLSVerify, ServerName: serverName}); err != nil {
+		config := &tls.Config{InsecureSkipVerify: skipTLSVerify, ServerName: serverName}
+		if err = l.StartTLS(config); err != nil {
 			l.Close()
 			panic(err)
 		}
@@ -290,8 +307,9 @@ func isGroupMember(l *ldap.Conn, userDn string, groupCn string) bool {
 		LDAP_BASE_DN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf(
-			"(&(member=%s)(objectClass=group)(cn=%s))",
+			"(&(member=%s)(objectClass=%s)(cn=%s))",
 			ldap.EscapeFilter(userDn),
+			ldap.EscapeFilter(LDAP_GROUP_OBJECT_CLASS),
 			ldap.EscapeFilter(groupCn),
 		),
 		[]string{},
@@ -344,10 +362,15 @@ func getLdapUserEntryWithAttributes(l *ldap.Conn, filter string, attributes []st
 }
 
 func getGroupDN(l *ldap.Conn, groupCn string) string {
+	filter := fmt.Sprintf(
+		"(&(objectClass=%s)(cn=%s))",
+		ldap.EscapeFilter(LDAP_GROUP_OBJECT_CLASS),
+		ldap.EscapeFilter(groupCn),
+	)
 	searchRequest := ldap.NewSearchRequest(
 		LDAP_BASE_DN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 1, 0, false,
-		fmt.Sprintf("(&(objectClass=group)(cn=%s))", groupCn),
+		filter,
 		[]string{},
 		nil,
 	)
@@ -355,8 +378,11 @@ func getGroupDN(l *ldap.Conn, groupCn string) string {
 	if err != nil {
 		panic(err)
 	}
-	if len(searchResult.Entries) != 1 {
-		panic("more than one entry for group")
+	if len(searchResult.Entries) == 0 {
+		log.Fatalf("no group with CN=%s found", groupCn)
+	}
+	if len(searchResult.Entries) > 1 {
+		log.Fatalf("more than one entry for group with CN=%s found", groupCn)
 	}
 	return searchResult.Entries[0].DN
 }
