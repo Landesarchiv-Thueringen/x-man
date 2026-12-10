@@ -4,6 +4,10 @@
 
 - 
 
+## 1.6.1
+
+- Fix: Nutzung von Standardkonfiguration für die Objektklasse von LDAP-Gruppen, falls keine Umgebungsvariable gesetzt wurde
+
 ## 1.6.0
 
 - Feature: Konfigurationsoption für die Objektklasse von LDAP-Gruppen zur besseren Unterstützung von OpenLDAP
